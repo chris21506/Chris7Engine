@@ -54,6 +54,21 @@
     <ClInclude Include="Include\Engine\MeshComponent.h">
       <Filter>Archivos de encabezado\Engine</Filter>
     </ClInclude>
+    <ClInclude Include="Include\Rendering\DepthStencilView.h">
+      <Filter>Archivos de encabezado\Rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="Include\Rendering\RasterizerState.h">
+      <Filter>Archivos de encabezado\Rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="Include\Rendering\RenderTargetView.h">
+      <Filter>Archivos de encabezado\Rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="Include\Rendering\InputLayout.h">
+      <Filter>Archivos de encabezado\Rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="Include\Rendering\ShaderProgram.h">
+      <Filter>Archivos de encabezado\Rendering</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <FxCompile Include="..\Shaders\Cube.hlsl">
@@ -77,6 +92,15 @@
       <Filter>Archivos de recursos\Rendering</Filter>
     </ClCompile>
     <ClCompile Include="Source\Rendering\Texture2D.cpp">
+      <Filter>Archivos de recursos\Rendering</Filter>
+    </ClCompile>
+    <ClCompile Include="Source\Rendering\DepthStencilView.cpp">
+      <Filter>Archivos de recursos\Rendering</Filter>
+    </ClCompile>
+    <ClCompile Include="Source\Rendering\RasterizerState.cpp">
+      <Filter>Archivos de recursos\Rendering</Filter>
+    </ClCompile>
+    <ClCompile Include="Source\Rendering\RenderTargetView.cpp">
       <Filter>Archivos de recursos\Rendering</Filter>
     </ClCompile>
   </ItemGroup>

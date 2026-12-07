@@ -3,12 +3,15 @@
 #include "Device.h"
 #include "DeviceContext.h"
 #include "SwapChain.h"
+#include "RenderTargetView.h"
+#include "DepthStencilView.h"
+#include "RasterizerState.h"
+#include "ShaderProgram.h"
+#include "InputLayout.h"
 #include "MeshComponent.h"
 #include "Texture2D.h"
 
 #include <d3d11.h>
-#include <d3dcompiler.h>
-
 #include <cstddef>
 #include <cstdint>
 #include <new>
@@ -21,8 +24,6 @@
 // ============================================================================
 // MACROS DE UTILIDAD Y REGISTRO DE ERRORES
 // ============================================================================
-#define SAFE_RELEASE(x) if ((x) != nullptr) { (x)->Release(); (x) = nullptr; }
-
 #define LOG_MESSAGE(classObj, method, state)                          \
 {                                                                     \
     std::wostringstream os_;                                          \
@@ -52,108 +53,21 @@ struct Engine::Implementation {
     std::uint32_t height = 0;
     bool isInitialized = false;
 
-    // Abstracciones modulares del Engine
+    // Núcleo y Presentación
     Device device;
     DeviceContext context;
     SwapChain swapChain;
+
+    // Vistas y Estados de Pipeline
+    RenderTargetView renderTargetView;
+    DepthStencilView depthStencilView;
+    RasterizerState rasterizerState;
+
+    // Shaders y Geometría
+    ShaderProgram shaderProgram;
+    InputLayout inputLayout;
     MeshComponent triangleMesh;
     Texture2D defaultTexture;
-
-    // Recursos del Pipeline Visual
-    ID3D11VertexShader* vertexShader = nullptr;
-    ID3D11PixelShader* pixelShader = nullptr;
-    ID3D11InputLayout* inputLayout = nullptr;
-
-    bool InitializeShaders() noexcept {
-        ID3DBlob* vsBlob = nullptr;
-        ID3DBlob* psBlob = nullptr;
-        ID3DBlob* errorBlob = nullptr;
-
-        ID3D11Device* d3dDevice = device.GetDevice();
-        if (!d3dDevice) return false;
-
-        // 1. Compilar Vertex Shader desde shaders\Triangle.hlsl
-        HRESULT hr = D3DCompileFromFile(
-            L"shaders\\Triangle.hlsl",
-            nullptr,
-            D3D_COMPILE_STANDARD_INCLUDES,
-            "VSMain",
-            "vs_5_0",
-            0, 0,
-            &vsBlob,
-            &errorBlob
-        );
-
-        if (FAILED(hr)) {
-            if (errorBlob) {
-                OutputDebugStringA(static_cast<char*>(errorBlob->GetBufferPointer()));
-                SAFE_RELEASE(errorBlob);
-            }
-            LOG_ERROR(L"Engine", L"InitializeShaders", L"Fallo al compilar Vertex Shader (shaders\\Triangle.hlsl)");
-            return false;
-        }
-
-        hr = d3dDevice->CreateVertexShader(vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), nullptr, &vertexShader);
-        if (FAILED(hr)) {
-            SAFE_RELEASE(vsBlob);
-            LOG_ERROR(L"Engine", L"InitializeShaders", L"Fallo al crear Vertex Shader");
-            return false;
-        }
-
-        // 2. Compilar Pixel Shader
-        hr = D3DCompileFromFile(
-            L"shaders\\Triangle.hlsl",
-            nullptr,
-            D3D_COMPILE_STANDARD_INCLUDES,
-            "PSMain",
-            "ps_5_0",
-            0, 0,
-            &psBlob,
-            &errorBlob
-        );
-
-        if (FAILED(hr)) {
-            if (errorBlob) {
-                OutputDebugStringA(static_cast<char*>(errorBlob->GetBufferPointer()));
-                SAFE_RELEASE(errorBlob);
-            }
-            SAFE_RELEASE(vsBlob);
-            LOG_ERROR(L"Engine", L"InitializeShaders", L"Fallo al compilar Pixel Shader");
-            return false;
-        }
-
-        hr = d3dDevice->CreatePixelShader(psBlob->GetBufferPointer(), psBlob->GetBufferSize(), nullptr, &pixelShader);
-        SAFE_RELEASE(psBlob);
-        if (FAILED(hr)) {
-            SAFE_RELEASE(vsBlob);
-            LOG_ERROR(L"Engine", L"InitializeShaders", L"Fallo al crear Pixel Shader");
-            return false;
-        }
-
-        // 3. Crear Input Layout compatible con MeshComponent::Vertex
-        D3D11_INPUT_ELEMENT_DESC layoutDesc[] = {
-            { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT,    0, offsetof(MeshComponent::Vertex, position), D3D11_INPUT_PER_VERTEX_DATA, 0 },
-            { "COLOR",    0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof(MeshComponent::Vertex, color),    D3D11_INPUT_PER_VERTEX_DATA, 0 },
-            { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT,       0, offsetof(MeshComponent::Vertex, texCoord), D3D11_INPUT_PER_VERTEX_DATA, 0 },
-            { "NORMAL",   0, DXGI_FORMAT_R32G32B32_FLOAT,    0, offsetof(MeshComponent::Vertex, normal),   D3D11_INPUT_PER_VERTEX_DATA, 0 }
-        };
-
-        hr = d3dDevice->CreateInputLayout(
-            layoutDesc,
-            ARRAYSIZE(layoutDesc),
-            vsBlob->GetBufferPointer(),
-            vsBlob->GetBufferSize(),
-            &inputLayout
-        );
-        SAFE_RELEASE(vsBlob);
-
-        if (FAILED(hr)) {
-            LOG_ERROR(L"Engine", L"InitializeShaders", L"Fallo al crear Input Layout");
-            return false;
-        }
-
-        return true;
-    }
 };
 
 // Instancia global estática para el C-API Wrapper
@@ -185,38 +99,77 @@ bool Engine::Initialize(void* nativeWindow, std::uint32_t width, std::uint32_t h
         return false;
     }
 
-    // 1. Inicializar Dispositivo (Device)
+    // 1. Inicializar Dispositivo (Device) y Contexto (DeviceContext)
     if (!m_implementation->device.Initialize(m_implementation->window, width, height)) {
         LOG_ERROR(L"Engine", L"Initialize", L"Fallo al inicializar Device.");
         return false;
     }
 
-    // 2. Inicializar Contexto (DeviceContext)
     if (!m_implementation->context.Initialize(m_implementation->device.GetContext())) {
         LOG_ERROR(L"Engine", L"Initialize", L"Fallo al inicializar DeviceContext.");
-        return false;
-    }
-
-    // 3. Inicializar Cadena de Intercambio (SwapChain)
-    if (!m_implementation->swapChain.Initialize(m_implementation->device.GetDevice(), m_implementation->window, width, height)) {
-        LOG_ERROR(L"Engine", L"Initialize", L"Fallo al inicializar SwapChain.");
-        return false;
-    }
-
-    // 4. Compilar Shaders e Input Layout
-    if (!m_implementation->InitializeShaders()) {
         Shutdown();
         return false;
     }
 
-    // 5. Configurar geometría usando el componente modular MeshComponent
+    ID3D11Device* d3dDevice = m_implementation->device.GetDevice();
+
+    // 2. Inicializar Cadena de Intercambio (SwapChain)
+    if (!m_implementation->swapChain.Initialize(d3dDevice, m_implementation->window, width, height)) {
+        LOG_ERROR(L"Engine", L"Initialize", L"Fallo al inicializar SwapChain.");
+        Shutdown();
+        return false;
+    }
+
+    // 3. Inicializar RenderTargetView desde la SwapChain
+    if (!m_implementation->renderTargetView.InitializeFromSwapChain(d3dDevice, m_implementation->swapChain.GetNativeSwapChain())) {
+        LOG_ERROR(L"Engine", L"Initialize", L"Fallo al inicializar RenderTargetView.");
+        Shutdown();
+        return false;
+    }
+
+    // 4. Inicializar DepthStencilView
+    if (!m_implementation->depthStencilView.Initialize(d3dDevice, width, height)) {
+        LOG_ERROR(L"Engine", L"Initialize", L"Fallo al inicializar DepthStencilView.");
+        Shutdown();
+        return false;
+    }
+
+    // 5. Inicializar RasterizerState (Relleno sólido, sin descarte de caras para visibilidad 2D/3D)
+    if (!m_implementation->rasterizerState.Initialize(d3dDevice, FillMode::Solid, CullMode::None)) {
+        LOG_ERROR(L"Engine", L"Initialize", L"Fallo al inicializar RasterizerState.");
+        Shutdown();
+        return false;
+    }
+
+    // 6. Compilar ShaderProgram desde shaders\Triangle.hlsl
+    if (!m_implementation->shaderProgram.InitializeFromFile(d3dDevice, L"shaders\\Triangle.hlsl", "VSMain", "PSMain")) {
+        LOG_ERROR(L"Engine", L"Initialize", L"Fallo al inicializar ShaderProgram (shaders\\Triangle.hlsl).");
+        Shutdown();
+        return false;
+    }
+
+    // 7. Configurar InputLayout usando el bytecode del Vertex Shader
+    std::vector<D3D11_INPUT_ELEMENT_DESC> layoutDesc = {
+        { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT,    0, offsetof(MeshComponent::Vertex, position), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "COLOR",    0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof(MeshComponent::Vertex, color),    D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT,       0, offsetof(MeshComponent::Vertex, texCoord), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "NORMAL",   0, DXGI_FORMAT_R32G32B32_FLOAT,    0, offsetof(MeshComponent::Vertex, normal),   D3D11_INPUT_PER_VERTEX_DATA, 0 }
+    };
+
+    if (!m_implementation->inputLayout.Initialize(d3dDevice, layoutDesc, m_implementation->shaderProgram.GetVertexShaderBlob())) {
+        LOG_ERROR(L"Engine", L"Initialize", L"Fallo al inicializar InputLayout.");
+        Shutdown();
+        return false;
+    }
+
+    // 8. Crear geometría del triángulo con MeshComponent
     std::vector<MeshComponent::Vertex> vertices = {
         { {  0.0f,  0.5f, 0.0f }, { 1.0f, 0.0f, 0.0f, 1.0f }, { 0.5f, 0.0f }, { 0.0f, 0.0f, -1.0f } },
         { {  0.5f, -0.5f, 0.0f }, { 0.0f, 1.0f, 0.0f, 1.0f }, { 1.0f, 1.0f }, { 0.0f, 0.0f, -1.0f } },
         { { -0.5f, -0.5f, 0.0f }, { 0.0f, 0.0f, 1.0f, 1.0f }, { 0.0f, 1.0f }, { 0.0f, 0.0f, -1.0f } }
     };
 
-    if (!m_implementation->triangleMesh.Initialize(m_implementation->device.GetDevice(), vertices)) {
+    if (!m_implementation->triangleMesh.Initialize(d3dDevice, vertices)) {
         LOG_ERROR(L"Engine", L"Initialize", L"Fallo al inicializar MeshComponent.");
         Shutdown();
         return false;
@@ -232,27 +185,29 @@ void Engine::Render() noexcept {
         return;
     }
 
-    ID3D11RenderTargetView* rtv = m_implementation->swapChain.GetRenderTargetView();
-    if (!rtv) return;
+    ID3D11DeviceContext* nativeContext = m_implementation->context.GetNativeContext();
+    if (!nativeContext) return;
 
-    // 1. Limpieza de pantalla (Fondo azul oscuro)
-    const float clearColor[4] = { 0.1f, 0.2f, 0.4f, 1.0f };
-    m_implementation->context.ClearRenderTarget(rtv, clearColor);
-    m_implementation->context.SetRenderTargets(1, &rtv, nullptr);
+    // 1. Limpiar RenderTarget y DepthStencil
+    m_implementation->renderTargetView.Clear(nativeContext, 0.1f, 0.2f, 0.4f, 1.0f);
+    m_implementation->depthStencilView.Clear(nativeContext, 1.0f, 0);
+
+    // 2. Vincular RenderTarget, DepthStencil, Viewport y RasterizerState
+    m_implementation->renderTargetView.Bind(nativeContext, m_implementation->depthStencilView.GetDepthStencilView());
     m_implementation->context.SetViewport(
         static_cast<float>(m_implementation->width),
         static_cast<float>(m_implementation->height)
     );
+    m_implementation->rasterizerState.Bind(nativeContext);
 
-    // 2. Configuración de Pipeline
-    m_implementation->context.SetInputLayout(m_implementation->inputLayout);
-    m_implementation->context.SetVertexShader(m_implementation->vertexShader);
-    m_implementation->context.SetPixelShader(m_implementation->pixelShader);
+    // 3. Vincular InputLayout y Shaders
+    m_implementation->inputLayout.Bind(nativeContext);
+    m_implementation->shaderProgram.Bind(nativeContext);
 
-    // 3. Renderizar Malla
-    m_implementation->triangleMesh.Render(m_implementation->context.GetNativeContext());
+    // 4. Dibujar malla
+    m_implementation->triangleMesh.Render(nativeContext);
 
-    // 4. Presentar Búfer en pantalla (VSync activado)
+    // 5. Presentar el cuadro en pantalla (VSync activado)
     m_implementation->swapChain.Present(true);
 }
 
@@ -261,15 +216,17 @@ void Engine::Shutdown() noexcept {
         return;
     }
 
-    // Liberar Malla y Shaders
+    // Liberar en orden inverso a la inicialización
     m_implementation->triangleMesh.Shutdown();
     m_implementation->defaultTexture.Release();
 
-    SAFE_RELEASE(m_implementation->inputLayout);
-    SAFE_RELEASE(m_implementation->pixelShader);
-    SAFE_RELEASE(m_implementation->vertexShader);
+    m_implementation->inputLayout.Shutdown();
+    m_implementation->shaderProgram.Shutdown();
 
-    // Liberar Subsistemas DX11
+    m_implementation->rasterizerState.Shutdown();
+    m_implementation->depthStencilView.Shutdown();
+    m_implementation->renderTargetView.Shutdown();
+
     m_implementation->swapChain.Shutdown();
     m_implementation->context.Shutdown();
     m_implementation->device.Shutdown();
@@ -297,7 +254,7 @@ extern "C" {
     }
 
     ENGINE_API void Engine_Update() noexcept {
-        // Espacio reservado para actualización de frame (DeltaTime, Input, etc.)
+        // Espacio reservado para actualización de lógica, cámara y transformaciones
     }
 
     ENGINE_API void Engine_Render() noexcept {
